@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>On This Day in Grateful Dead History</title>
+  <style>
+    :root { --bg:#0f172a; --card:#111827; --text:#e5e7eb; --muted:#9ca3af; --accent:#22c55e; }
+    * { box-sizing: border-box }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji","Segoe UI Emoji"; background:linear-gradient(180deg,#0b1220,#0f172a 40%); color:var(--text); min-height:100vh; display:grid; place-items:center; padding:24px }
+    .container { width:100%; max-width:720px; }
+    h1 { text-align:center; font-weight:800; line-height:1.1; font-size: clamp(28px, 5vw, 42px); margin: 6px 0 18px; text-transform: lowercase }
+    .subtle { text-align:center; color:var(--muted); margin-bottom:24px; font-size:14px }
+    .card { background: rgba(17,24,39,.8); border:1px solid rgba(255,255,255,.06); border-radius:20px; padding:22px; box-shadow: 0 10px 30px rgba(0,0,0,.35); backdrop-filter: blur(6px); }
+    .row { display:grid; grid-template-columns: 1fr; gap:12px; }
+    @media (min-width:560px){ .row{ grid-template-columns: 1fr 1fr; } }
+    .item { background: rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:14px; padding:14px 16px; }
+    .label { display:block; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:4px }
+    .value { font-size:18px; font-weight:600; }
+    .actions { display:flex; gap:12px; flex-wrap:wrap; margin-top:16px }
+    .btn { appearance:none; border:1px solid rgba(255,255,255,.1); background: var(--accent); color:#052e16; font-weight:800; padding:12px 16px; border-radius:12px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:8px }
+    .btn.secondary { background: transparent; color:var(--text) }
+    .error, .empty { background:#3f1d2e; color:#ffd1dc; border:1px solid rgba(255,153,170,.35); padding:14px 16px; border-radius:12px; margin-top:12px; font-size:14px }
+    footer { text-align:center; color:var(--muted); margin-top:22px; font-size:12px }
+    code { background: rgba(255,255,255,.08); padding: 2px 6px; border-radius: 6px }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>on this day in grateful dead history</h1>
+    <p class="subtle" id="dateLine">Loading today’s pick…</p>
+
+    <div class="card" id="card" hidden>
+      <div class="row">
+        <div class="item">
+          <span class="label">Venue</span>
+          <span class="value" id="venue">—</span>
+        </div>
+        <div class="item">
+          <span class="label">City</span>
+          <span class="value" id="city">—</span>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div class="item">
+          <span class="label">Date</span>
+          <span class="value" id="date">—</span>
+        </div>
+        <div class="item">
+          <span class="label">Source</span>
+          <span class="value" id="source">Archive.org</span>
+        </div>
+      </div>
+      <div class="actions">
+        <a id="listenBtn" class="btn" href="#" target="_blank" rel="noopener">▶ Listen Now</a>
+        <a id="shareBtn" class="btn secondary" href="#" target="_blank" rel="noopener">Share</a>
+      </div>
+    </div>
+
+    <div id="fallback" class="empty" hidden>
+      No entry found for <span id="wantedDate">today</span>.
+      <div style="margin-top:6px">Make sure your Google Sheet includes columns <code>Date</code>, <code>Venue</code>, <code>City</code>, and <code>ArchiveURL</code>, and that it’s <em>published to the web</em> as CSV. See instructions in the code comments.</div>
+    </div>
+
+    <div id="err" class="error" hidden></div>
+
+    <footer>
+      Tip: append <code>?date=MM-DD</code> (e.g. <code>?date=08-13</code>) or <code>?date=August%2013</code> to preview another day.
+    </footer>
+  </div>
+
+  <script>
+    // === CONFIG ===
+    // 1) Publish your Google Sheet to the web (File → Share → Publish to web → Entire sheet → CSV)
+    // 2) Copy the generated link and paste it below. It should look like:
+    //    https://docs.google.com/spreadsheets/d/SPREADSHEET_ID/pub?output=csv
+    // Columns required (case-insensitive): Date, Venue, City, ArchiveURL
+
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSjPwT1IfBPZqK5xWJsVPZEbErzUnX4iVP7UDerdt2odzuTQozllti8q8j3BmubaTOw17GkRGd00Y_s/pubhtml";
+
+    // === UTILITIES ===
+    const TZ = "America/New_York"; // ensure correctness vs. UTC rollovers
+
+    function getTodayKey() {
+      const qp = new URLSearchParams(location.search);
+      const override = qp.get("date");
+      if (override) return normalizeDateKey(override);
+      const now = new Date(new Intl.DateTimeFormat('en-US', { timeZone: TZ }).format(new Date()));
+      const month = now.getMonth() + 1; // 1-12
+      const day = now.getDate();
+      return toMDKey(month, day);
+    }
+
+    function toMDKey(m, d) {
+      const mm = String(m).padStart(2, '0');
+      const dd = String(d).padStart(2, '0');
+      return `${mm}-${dd}`;
+    }
+
+    function normalizeDateKey(input) {
+      // Accepts "August 13", "Aug 13", "8/13", "8-13", "08-13", "YYYY-MM-DD", etc. → returns MM-DD
+      const s = String(input).trim();
+      // YYYY-MM-DD
+      const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      if (iso) return toMDKey(+iso[2], +iso[3]);
+      // MM[-/ ]DD
+      const md = s.match(/^(\d{1,2})[\-/ ](\d{1,2})$/);
+      if (md) return toMDKey(+md[1], +md[2]);
+      // Month name + day
+      const months = {
+        january:1,february:2,march:3,april:4,may:5,june:6,
+        july:7,august:8,september:9,october:10,november:11,december:12,
+        jan:1,feb:2,mar:3,apr:4,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12
+      };
+      const name = s.match(/^([A-Za-z]+)\s+(\d{1,2})$/);
+      if (name) {
+        const m = months[name[1].toLowerCase()];
+        if (m) return toMDKey(m, +name[2]);
+      }
+      // Day Month Name (rare)
+      const rev = s.match(/^(\d{1,2})\s+([A-Za-z]+)$/);
+      if (rev) {
+        const m = months[rev[2].toLowerCase()];
+        if (m) return toMDKey(m, +rev[1]);
+      }
+      return s; // last resort; might already be MM-DD
+    }
+
+    function csvToRows(csv) {
+      // Minimal CSV parser that handles quoted fields and commas within quotes
+      const rows = [];
+      let cur = [], field = '', inQuotes = false, i = 0;
+      while (i < csv.length) {
+        const c = csv[i];
+        if (inQuotes) {
+          if (c === '"') {
+            if (csv[i+1] === '"') { field += '"'; i++; }
+            else { inQuotes = false; }
+          } else { field += c; }
+        } else {
+          if (c === '"') inQuotes = true;
+          else if (c === ',') { cur.push(field); field = ''; }
+          else if (c === '\n') { cur.push(field); rows.push(cur); cur = []; field = ''; }
+          else if (c === '\r') { /* ignore */ }
+          else { field += c; }
+        }
+        i++;
+      }
+      if (field.length || cur.length) { cur.push(field); rows.push(cur); }
+      return rows;
+    }
+
+    function headerIndexMap(headers) {
+      const map = {};
+      headers.forEach((h, idx) => map[h.trim().toLowerCase()] = idx);
+      return map;
+    }
+
+    function formatLongDate(mdKey) {
+      const [mm, dd] = mdKey.split('-').map(n => +n);
+      const dt = new Date(Date.UTC(2020, mm-1, dd)); // arbitrary leap-safe year
+      return new Intl.DateTimeFormat('en-US', { month:'long', day:'numeric', timeZone:'UTC' }).format(dt);
+    }
+
+    async function main() {
+      const wanted = getTodayKey();
+      document.getElementById('wantedDate').textContent = formatLongDate(wanted);
+      document.getElementById('dateLine').textContent = `Today is ${formatLongDate(wanted)} — here’s a show:`;
+
+      if (!SHEET_CSV_URL || SHEET_CSV_URL.includes('PASTE_YOUR_PUBLISHED_SHEET_CSV_URL_HERE')) {
+        showError("Please set SHEET_CSV_URL in the source to your published Google Sheet CSV.");
+        return;
+      }
+
+      try {
+        const res = await fetch(SHEET_CSV_URL, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const csv = await res.text();
+        const rows = csvToRows(csv).filter(r => r.some(c => c && String(c).trim().length));
+        if (rows.length < 2) throw new Error("No data rows found in the CSV.");
+
+        const headers = rows[0];
+        const idx = headerIndexMap(headers);
+        const dateCol = idx['date'];
+        const venueCol = idx['venue'];
+        const cityCol = idx['city'];
+        const urlCol = idx['archiveurl'];
+        if ([dateCol, venueCol, cityCol, urlCol].some(v => v === undefined)) {
+          throw new Error("Missing required headers. Need: Date, Venue, City, ArchiveURL");
+        }
+
+        // Build lookup by MM-DD (ignore year)
+        const map = new Map();
+        for (let r = 1; r < rows.length; r++) {
+          const row = rows[r];
+          const key = normalizeDateKey(row[dateCol]);
+          if (!key || !/\d{2}-\d{2}/.test(key)) continue;
+          if (!map.has(key)) map.set(key, row); // first match wins
+        }
+
+        const match = map.get(wanted);
+        if (!match) {
+          document.getElementById('fallback').hidden = false;
+          return;
+        }
+
+        const venue = match[venueCol]?.trim() || '—';
+        const city = match[cityCol]?.trim() || '—';
+        const url = match[urlCol]?.trim();
+
+        document.getElementById('venue').textContent = venue;
+        document.getElementById('city').textContent = city;
+        document.getElementById('date').textContent = formatLongDate(wanted);
+        document.getElementById('source').textContent = url ? new URL(url).hostname : '—';
+
+        const listenBtn = document.getElementById('listenBtn');
+        if (url) listenBtn.href = url; else listenBtn.classList.add('disabled');
+
+        const shareBtn = document.getElementById('shareBtn');
+        const shareText = `On this day in Grateful Dead history — ${venue}, ${city} (${formatLongDate(wanted)}).`;
+        shareBtn.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(location.href)}`;
+
+        document.getElementById('card').hidden = false;
+      } catch (e) {
+        showError(e.message || String(e));
+      }
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('err');
+      el.textContent = `Error: ${msg}`;
+      el.hidden = false;
+    }
+
+    main();
+  </script>
+</body>
+</html>
